@@ -110,6 +110,7 @@ function setView(v) {
   $('#gmap').hidden = v !== 'google';
   document.querySelectorAll('.viewtabs button').forEach((b) => b.classList.toggle('on', b.dataset.view === v));
   if (v === 'google') openGoogle();
+  else world?.setCameraMode(v === 'street' ? 'street' : 'game');
 }
 function loadGoogle() {
   return (gLoad ||= new Promise((res, rej) => {

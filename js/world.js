@@ -12,6 +12,9 @@ const ROAD_Y = { main: 0.05, street: 0.08, alley: 0.11, foot: 0.14 };
 export function createWorld(canvas, map) {
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+  renderer.outputColorSpace = THREE.SRGBColorSpace;
+  renderer.toneMapping = THREE.ACESFilmicToneMapping;
+  renderer.toneMappingExposure = 1.18;
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 
@@ -195,6 +198,14 @@ export function createWorld(canvas, map) {
     ball(0.13, 0x4a3628, -0.38, 1.62, 1.03); ball(0.13, 0x4a3628, 0.38, 1.62, 1.03); // 눈
     ball(0.2, 0xffa7bd, -0.68, 1.33, 0.86, 1, 0.6, 0.5); ball(0.2, 0xffa7bd, 0.68, 1.33, 0.86, 1, 0.6, 0.5); // 볼터치
     body.userData.feet = [ball(0.32, 0x7fc8a9, -0.42, 0.3, 0.05, 1, 0.75, 1.25), ball(0.32, 0x7fc8a9, 0.42, 0.3, 0.05, 1, 0.75, 1.25)];
+    // 크림색 몸체, 민트색 탐험 가방, 짧은 팔과 눈의 반짝임
+    ball(0.55, 0xfff7e3, 0, 0.76, -0.04, 1.2, 1.0, 0.9);
+    ball(0.30, 0xffe9ef, -0.90, 0.98, 0.04, 0.85, 1.15, 0.9);
+    ball(0.30, 0xffe9ef, 0.90, 0.98, 0.04, 0.85, 1.15, 0.9);
+    ball(0.50, 0x87d5b0, 0, 0.95, -0.72, 1.15, 1.2, 0.68);
+    ball(0.33, 0xffd26b, 0, 1.17, -0.98, 1.15, 0.48, 0.45);
+    ball(0.045, 0xffffff, -0.41, 1.67, 1.145);
+    ball(0.045, 0xffffff, 0.35, 1.67, 1.145);
     body.scale.setScalar(1.25);
     player.add(body);
     const ring = new THREE.Mesh(new THREE.RingGeometry(19.4, 20, 64).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: 0xff7fa8, transparent: true, opacity: 0.55, depthWrite: false }));
@@ -236,7 +247,29 @@ export function createWorld(canvas, map) {
       const hb = new THREE.Mesh(new THREE.BoxGeometry(2, 1.6, 2), new THREE.MeshToonMaterial({ color: 0xfff7ea }));
       hb.position.y = 1.1; hb.castShadow = hut.castShadow = true;
       const tag = label(`${shop.emoji} ${shop.name}`, { border: shop.color }); tag.position.y = 10.4;
-      g.add(base, pole, hb, hut, tag); g.userData.tag = tag;
+      // 실제 가게 좌표는 그대로: 작은 장식용 상점 디오라마
+      g.add(base);
+      const box = (w,h,d,c,x,y,z) => {
+        const mesh = new THREE.Mesh(new THREE.BoxGeometry(w,h,d), new THREE.MeshStandardMaterial({color:c, roughness:0.82}));
+        mesh.position.set(x,y,z); mesh.castShadow = true; mesh.receiveShadow = true; g.add(mesh); return mesh;
+      };
+      box(3.2,2.7,2.6,0xfff4de,0,1.65,0);
+      box(3.5,0.25,2.9,c,0,3.08,0);
+      box(0.8,1.55,0.10,0x785b4d,-0.75,1.10,1.34);
+      box(1.05,0.95,0.10,0x9ed6e9,0.65,1.52,1.35);
+      box(1.23,0.16,0.2,0xffffff,0.65,0.97,1.43);
+      box(0.08,0.95,0.14,0xffffff,0.65,1.52,1.44);
+      for(let i=0;i<7;i++){
+        const canopy=box(0.46,0.15,0.85,i%2?0xfff8ea:c,-1.38+i*0.46,2.52,1.65);
+        canopy.rotation.x=0.23;
+        const valance=new THREE.Mesh(new THREE.SphereGeometry(0.23,12,8),new THREE.MeshStandardMaterial({color:i%2?0xfff8ea:c,roughness:0.9}));
+        valance.scale.set(1,0.62,0.4);valance.position.set(-1.38+i*0.46,2.43,2.03);g.add(valance);
+      }
+      for(const x of [-1.3,1.3]){
+        const planter=new THREE.Mesh(new THREE.CylinderGeometry(0.24,0.19,0.35,12),new THREE.MeshStandardMaterial({color:0xe69f79}));planter.position.set(x,0.48,1.78);g.add(planter);
+        const leaf=new THREE.Mesh(new THREE.SphereGeometry(0.34,12,8),new THREE.MeshStandardMaterial({color:0x8ac79b}));leaf.scale.y=1.25;leaf.position.set(x,0.86,1.78);g.add(leaf);
+      }
+      tag.position.y=6.5; g.add(tag); g.userData.tag = tag;
     }
     if (st !== 'hidden') scene.add(g);
     shopObjs.set(shop.id, { g, st });
@@ -245,7 +278,8 @@ export function createWorld(canvas, map) {
   // ---------- 입력 ----------
   const P = { x: 0, z: 0, tx: 0, tz: 0, heading: 0, moving: 0 };
   const homeZoom = () => (canvas.clientWidth < canvas.clientHeight ? 1.7 : 1.1);
-  let mode = 'explore', zoom = homeZoom(), panX = 0, panZ = 0;
+  let mode = 'explore', cameraMode = 'game', zoom = homeZoom(), panX = 0, panZ = 0;
+  const cameraTarget = new THREE.Vector3(0,64,50), cameraLook = new THREE.Vector3(0,2,0), nextLook = new THREE.Vector3();
   const joy = { on: false, sx: 0, sy: 0, dx: 0, dy: 0 };
   const keys = new Set();
   const ptrs = new Map();
@@ -325,7 +359,7 @@ export function createWorld(canvas, map) {
 
     for (const { g, st } of shopObjs.values()) {
       if (st === 'hint') { const y = 2.6 + Math.abs(Math.sin(t * 4)) * 1.3; g.userData.bob.position.y = g.userData.rib.position.y = y; g.userData.bob.rotation.y = g.userData.rib.rotation.y = t * 1.5; }
-      else if (st === 'found') g.userData.tag.position.y = 10.4 + Math.sin(t * 2 + g.position.x) * 0.35;
+      else if (st === 'found') g.userData.tag.position.y = 6.5 + Math.sin(t * 2 + g.position.x) * 0.22;
     }
     pet.forEach((p, i) => {
       p.y -= dt * (1.4 + p.s); p.x += Math.sin(t + p.r) * dt * 1.6; p.r += dt;
@@ -335,8 +369,17 @@ export function createWorld(canvas, map) {
     petals.instanceMatrix.needsUpdate = true;
 
     const cx = P.x + panX, cz = P.z + panZ;
-    camera.position.set(cx, 64 * zoom, cz + 50 * zoom);
-    camera.lookAt(cx, 2, cz);
+    if(cameraMode === 'street'){
+      cameraTarget.set(cx, 8.5 * Math.sqrt(zoom), cz + 13 * Math.sqrt(zoom));
+      nextLook.set(cx, 2.0, cz - 8);
+    } else {
+      cameraTarget.set(cx, 64 * zoom, cz + 50 * zoom);
+      nextLook.set(cx, 2, cz);
+    }
+    const ease=1-Math.exp(-dt*7);
+    camera.position.lerp(cameraTarget,ease);
+    cameraLook.lerp(nextLook,ease);
+    camera.lookAt(cameraLook);
     scene.fog.near = 150 * Math.max(1, zoom); scene.fog.far = 520 * Math.max(1, zoom);
     sun.position.set(cx + 60, 120, cz + 40); sun.target.position.set(cx, 0, cz);
     renderer.render(scene, camera);
@@ -347,6 +390,7 @@ export function createWorld(canvas, map) {
 
   return {
     segs, nearestRoad, setShop,
+    setCameraMode(m) { cameraMode = m === 'street' ? 'street' : 'game'; panX = panZ = 0; },
     get pos() { return { x: P.x, z: P.z }; },
     setMode(m) { mode = m; panX = panZ = 0; joy.on = false; stick.style.display = 'none'; },
     teleport(x, z) { P.x = P.tx = x; P.z = P.tz = z; },

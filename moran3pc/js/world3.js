@@ -1,9 +1,9 @@
 // 3D 골목 월드 (three.js) — 아기자기한 로우폴리 디오라마
 import * as THREE from '../vendor/three.module.min.js';
-import { ROAD_W } from './osm.js';
-import { rng } from './geo.js';
+import { ROAD_W } from './geo3.js';
+import { rng } from './geo3.js';
 
-const SKY = 0xbfe8f7;
+const SKY = 0xc9e6f4;
 const WALLS = [0xffd9d2, 0xffe8b8, 0xd8f0e0, 0xd9e6ff, 0xf3dcff, 0xfff3d6, 0xffd2b0, 0xcfeef2];
 const ROOFS = [0xff8f7a, 0xf2a65a, 0x7fc8a9, 0x7aa7e0, 0xb58be0, 0xe86f8f, 0xa98274];
 const ROAD_COL = { main: 0xfbf3df, street: 0xf7e9cb, alley: 0xf3deb8, foot: 0xf9eedb };
@@ -14,7 +14,7 @@ export function createWorld(canvas, map) {
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
-  renderer.toneMappingExposure = 1.18;
+  renderer.toneMappingExposure = 1.10;
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 
@@ -31,7 +31,34 @@ export function createWorld(canvas, map) {
   sun.shadow.bias = -0.0008;
   scene.add(sun, sun.target);
 
-  const ground = new THREE.Mesh(new THREE.CircleGeometry(900, 48).rotateX(-Math.PI / 2), new THREE.MeshToonMaterial({ color: 0xd3edbd }));
+  // Shared world-coordinate exploration mask, with separate physical / virtual records.
+  const maskCanvas=document.createElement('canvas'); maskCanvas.width=maskCanvas.height=512;
+  const maskCtx=maskCanvas.getContext('2d'), maskTexture=new THREE.CanvasTexture(maskCanvas);
+  const extent=1800, cells={virtual:new Set(),gps:new Set()};
+  let revealMode='virtual', fogEnabled=true, changed=false;
+  for(const k of ['virtual','gps']){try{cells[k]=new Set(JSON.parse(localStorage.getItem('moran3pc-explored-'+k)||'[]'));}catch{}}
+  function paint(x,z){
+    const px=(x/extent+.5)*512,py=(z/extent+.5)*512,r=22/extent*512;
+    const g=maskCtx.createRadialGradient(px,py,r*.65,px,py,r);
+    g.addColorStop(0,'rgba(255,255,255,1)');g.addColorStop(1,'rgba(255,255,255,0)');
+    maskCtx.fillStyle=g;maskCtx.fillRect(px-r,py-r,r*2,r*2);
+  }
+  function rebuildMask(){maskCtx.fillStyle='black';maskCtx.fillRect(0,0,512,512);for(const key of cells[revealMode]){const [x,z]=key.split(',').map(Number);paint(x*10,z*10);}maskTexture.needsUpdate=true;}
+  function reveal(x,z,k=revealMode){if(!Number.isFinite(x)||!Number.isFinite(z)||Math.hypot(x,z)>800)return;const qx=Math.round(x/10),qz=Math.round(z/10),key=qx+','+qz;if(cells[k].has(key))return;cells[k].add(key);if(k===revealMode){paint(qx*10,qz*10);maskTexture.needsUpdate=true;}changed=true;}
+  const fogSwitch={value:1};
+  function applyFog(mat){
+    mat.onBeforeCompile=s=>{
+      s.uniforms.moranMask={value:maskTexture};s.uniforms.moranFog=fogSwitch;
+      s.vertexShader='varying vec2 moranXZ;\n'+s.vertexShader;
+      s.vertexShader=s.vertexShader.replace('#include <worldpos_vertex>','#include <worldpos_vertex>\nvec4 mp=vec4(transformed,1.0);\n#ifdef USE_INSTANCING\nmp=instanceMatrix*mp;\n#endif\nmoranXZ=(modelMatrix*mp).xz;');
+      s.fragmentShader='uniform sampler2D moranMask; uniform float moranFog; varying vec2 moranXZ;\n'+s.fragmentShader;
+      s.fragmentShader=s.fragmentShader.replace('#include <tonemapping_fragment>','float visible=texture2D(moranMask,clamp(vec2(moranXZ.x/1800.0+0.5,0.5-moranXZ.y/1800.0),0.0,1.0)).r; float gray=dot(gl_FragColor.rgb,vec3(.299,.587,.114)); gl_FragColor.rgb=mix(vec3(gray*.48+.07),gl_FragColor.rgb,mix(1.0,visible,moranFog));\n#include <tonemapping_fragment>');
+    };return mat;
+  }
+  rebuildMask();
+  setInterval(()=>{if(changed){for(const k of ['virtual','gps'])try{localStorage.setItem('moran3pc-explored-'+k,JSON.stringify([...cells[k]]));}catch{}changed=false;}},1800);
+  addEventListener('pagehide',()=>{for(const k of ['virtual','gps'])try{localStorage.setItem('moran3pc-explored-'+k,JSON.stringify([...cells[k]]));}catch{}});
+  const ground = new THREE.Mesh(new THREE.CircleGeometry(900, 48).rotateX(-Math.PI / 2), applyFog(new THREE.MeshStandardMaterial({ color: 0xd3edbd,roughness:1 })));
   ground.receiveShadow = true;
   scene.add(ground);
 
@@ -65,7 +92,7 @@ export function createWorld(canvas, map) {
     g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
     g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
     g.computeVertexNormals();
-    const m = new THREE.Mesh(g, new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide }));
+    const m = new THREE.Mesh(g, applyFog(new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide })));
     m.receiveShadow = true;
     scene.add(m);
   }
@@ -116,11 +143,35 @@ export function createWorld(canvas, map) {
     g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
     g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
     g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
-    const m = new THREE.Mesh(g, new THREE.MeshToonMaterial({ vertexColors: true }));
+    const m = new THREE.Mesh(g, applyFog(new THREE.MeshStandardMaterial({ vertexColors: true,roughness:.84 })));
     m.castShadow = m.receiveShadow = true;
     scene.add(m);
   }
 
+  // Instanced facade windows on decorative building footprints; no surveyed facades.
+  {
+    const placements=[];
+    for(const b of map.buildings){
+      if(!b.p||b.p.length<3)continue;
+      const h=Math.max(3,b.h*.6);const center=b.p.slice(0,-1).reduce((a,p)=>[a[0]+p[0],a[1]+p[1]],[0,0]).map(v=>v/(b.p.length-1));
+      let front=null;
+      for(let i=0;i<b.p.length-1;i++){
+        const [ax,az]=b.p[i],[bx,bz]=b.p[i+1],dx=bx-ax,dz=bz-az,l=Math.hypot(dx,dz);
+        if(l<2.4)continue;const mx=(ax+bx)/2,mz=(az+bz)/2,near=nearestRoad(mx,mz);
+        if(near&&(!front||near.d<front.d))front={ax,az,dx,dz,l,mx,mz,d:near.d};
+      }
+      if(!front)continue;
+      const {ax,az,dx,dz,l,mx,mz}=front;let nx=-dz/l,nz=dx/l;if((mx-center[0])*nx+(mz-center[1])*nz<0){nx=-nx;nz=-nz;}
+      const count=Math.min(4,Math.max(1,Math.floor(l/2.6))),angle=Math.atan2(nx,nz);
+      for(let floor=0;floor<Math.min(4,Math.floor(h/2));floor++)for(let i=0;i<count;i++){
+        const t=(i+1)/(count+1);placements.push({x:ax+dx*t+nx*.07,z:az+dz*t+nz*.07,y:1.28+floor*2.0,angle,w:Math.min(1.4,l/(count+1)*.72)});
+      }
+    }
+    const o=new THREE.Object3D(),frame=new THREE.InstancedMesh(new THREE.BoxGeometry(1,1.16,.14),applyFog(new THREE.MeshStandardMaterial({color:0xfff1df,roughness:.9})),placements.length);
+    const glass=new THREE.InstancedMesh(new THREE.BoxGeometry(1,.89,.17),applyFog(new THREE.MeshStandardMaterial({color:0xf6c97d,roughness:.55,emissive:0x8d5720,emissiveIntensity:.16})),placements.length);
+    placements.forEach((p,i)=>{o.position.set(p.x,p.y,p.z);o.rotation.set(0,p.angle,0);o.scale.set(p.w,1,1);o.updateMatrix();frame.setMatrixAt(i,o.matrix);o.scale.x*=.77;o.updateMatrix();glass.setMatrixAt(i,o.matrix);});
+    scene.add(frame,glass);
+  }
   // ---------- 가로수 ----------
   {
     const spots = [], rand = rng(77);
@@ -186,35 +237,44 @@ export function createWorld(canvas, map) {
     }
   }
 
-  // ---------- 주인공 "모랑" (모란 꽃봉오리 요정) ----------
-  const player = new THREE.Group();
-  const body = new THREE.Group();
-  {
-    const toon = (c) => new THREE.MeshToonMaterial({ color: c });
-    const ball = (r, c, x, y, z, sx = 1, sy = 1, sz = 1) => { const m = new THREE.Mesh(new THREE.SphereGeometry(r, 20, 14), toon(c)); m.position.set(x, y, z); m.scale.set(sx, sy, sz); m.castShadow = true; body.add(m); return m; };
-    ball(1.15, 0xffe9ef, 0, 1.55, 0, 1, 0.95, 1); // 얼굴
-    for (let i = 0; i < 6; i++) { const a = (i / 6) * Math.PI * 2; ball(0.72, i % 2 ? 0xff7fa8 : 0xff9dbd, Math.sin(a) * 0.78, 2.35, Math.cos(a) * 0.78 - 0.12, 1, 0.75, 1); }
-    ball(0.6, 0xffc94d, 0, 2.72, -0.1, 1, 0.6, 1); // 꽃술
-    ball(0.13, 0x4a3628, -0.38, 1.62, 1.03); ball(0.13, 0x4a3628, 0.38, 1.62, 1.03); // 눈
-    ball(0.2, 0xffa7bd, -0.68, 1.33, 0.86, 1, 0.6, 0.5); ball(0.2, 0xffa7bd, 0.68, 1.33, 0.86, 1, 0.6, 0.5); // 볼터치
-    body.userData.feet = [ball(0.32, 0x7fc8a9, -0.42, 0.3, 0.05, 1, 0.75, 1.25), ball(0.32, 0x7fc8a9, 0.42, 0.3, 0.05, 1, 0.75, 1.25)];
-    // 크림색 몸체, 민트색 탐험 가방, 짧은 팔과 눈의 반짝임
-    ball(0.55, 0xfff7e3, 0, 0.76, -0.04, 1.2, 1.0, 0.9);
-    ball(0.30, 0xffe9ef, -0.90, 0.98, 0.04, 0.85, 1.15, 0.9);
-    ball(0.30, 0xffe9ef, 0.90, 0.98, 0.04, 0.85, 1.15, 0.9);
-    ball(0.50, 0x87d5b0, 0, 0.95, -0.72, 1.15, 1.2, 0.68);
-    ball(0.33, 0xffd26b, 0, 1.17, -0.98, 1.15, 0.48, 0.45);
-    ball(0.045, 0xffffff, -0.41, 1.67, 1.145);
-    ball(0.045, 0xffffff, 0.35, 1.67, 1.145);
-    body.scale.setScalar(1.25);
-    player.add(body);
-    const ring = new THREE.Mesh(new THREE.RingGeometry(19.4, 20, 64).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: 0xff7fa8, transparent: true, opacity: 0.55, depthWrite: false }));
-    ring.position.y = 0.3; player.add(ring);
-    const disc = new THREE.Mesh(new THREE.CircleGeometry(19.4, 48).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: 0xff7fa8, transparent: true, opacity: 0.08, depthWrite: false }));
-    disc.position.y = 0.28; player.add(disc);
-    player.userData.ring = ring;
+  // Original MORAN 3PC explorer, with clay-like smooth materials.
+  const player=new THREE.Group(),body=new THREE.Group(),cat=new THREE.Group();
+  const ball=(group,r,c,x,y,z,sx=1,sy=1,sz=1)=>{
+    const m=new THREE.Mesh(new THREE.SphereGeometry(r,24,16),new THREE.MeshStandardMaterial({color:c,roughness:.83}));m.position.set(x,y,z);m.scale.set(sx,sy,sz);m.castShadow=true;group.add(m);return m;
+  };
+  const b=(...args)=>ball(body,...args);
+  b(.67,0xfff2df,0,.95,0,.88,1,.72);
+  b(.91,0xf6c9aa,0,2.12,.07,1,1,.93);
+  b(.94,0x604737,0,2.36,-.21,1,.89,.87);
+  for(let k=0;k<5;k++){const a=(k-2)*.36;b(.38,0x604737,Math.sin(a)*.73,2.55-Math.abs(k-2)*.07,.62,1,.68,.70).rotation.z=-a;}
+  b(1.0,0xffe8c9,0,2.84,-.04,1,.49,1);
+  const brim=new THREE.Mesh(new THREE.TorusGeometry(.80,.145,12,40),new THREE.MeshStandardMaterial({color:0xe8cba1,roughness:1}));brim.rotation.x=Math.PI/2;brim.position.set(0,2.58,-.04);body.add(brim);
+  for(const side of [-1,1]){
+    b(.19,0xf6c9aa,side*.85,2.08,.07,.75,1,.80);
+    b(.105,0x30241e,side*.33,2.17,.88,.80,1.35,.60);
+    b(.032,0xffffff,side*.33-.018,2.21,.939);
+    b(.145,0xef9e96,side*.52,1.97,.78,1,.65,.40);
+    b(.29,0xfff2df,side*.62,1.04,.06,.75,1.2,.78);
   }
-  scene.add(player);
+  b(.09,0xb96854,0,1.98,.923,.85,.48,.42);
+  b(.51,0x739a72,0,1.03,-.58,1.02,1.1,.66);
+  b(.33,0x9ab58a,0,1.29,-.90,1.35,.50,.38);
+  b(.10,0xe7c06b,0,1.09,-.97,1.1,.8,.55);
+  body.userData.feet=[b(.34,0xfaf0de,-.34,.30,.12,.78,.68,1.16),b(.34,0xfaf0de,.34,.30,.12,.78,.68,1.16)];
+  for(const side of [-1,1])b(.30,0x8b9e79,side*.32,.54,-.02,.72,1,.75);
+  body.scale.setScalar(1.2);player.add(body);
+  const ring=new THREE.Mesh(new THREE.RingGeometry(19.6,20,64).rotateX(-Math.PI/2),new THREE.MeshBasicMaterial({color:0xffb1bd,transparent:true,opacity:.4,depthWrite:false}));ring.position.y=.25;player.add(ring);player.userData.ring=ring;
+  const cb=(...args)=>ball(cat,...args);
+  cb(.47,0xfff5e6,0,.55,0,.78,.85,1.1);cb(.42,0xfff5e6,0,.91,.42,1,.87,.91);
+  cb(.27,0xe7a85f,-.18,1.07,.47,.85,.62,.78);
+  for(const side of [-1,1]){
+    const ear=new THREE.Mesh(new THREE.ConeGeometry(.19,.36,24),new THREE.MeshStandardMaterial({color:side<0?0xe7a85f:0xfff5e6}));ear.position.set(side*.25,1.22,.39);ear.rotation.z=-side*.18;cat.add(ear);
+    cb(.052,0x34251e,side*.16,.94,.79,.8,1.2,.7);
+    for(const z of [-.25,.30])cb(.14,0xfff5e6,side*.24,.20,z,.8,1.25,.8);
+  }
+  cb(.048,0xf0a29d,0,.82,.83,1,.8,.6);
+  const tail=new THREE.Mesh(new THREE.TorusGeometry(.30,.085,10,20,Math.PI*1.40),new THREE.MeshStandardMaterial({color:0xe7a85f,roughness:.9}));tail.position.set(0,.72,-.52);tail.rotation.y=Math.PI/2;cat.add(tail);
+  scene.add(player,cat);
 
   // 꽃잎
   const PETALS = 90, petals = new THREE.InstancedMesh(new THREE.PlaneGeometry(0.55, 0.38), new THREE.MeshBasicMaterial({ color: 0xffa9c6, side: THREE.DoubleSide, transparent: true, opacity: 0.9 }), PETALS);
@@ -278,7 +338,7 @@ export function createWorld(canvas, map) {
   // ---------- 입력 ----------
   const P = { x: 0, z: 0, tx: 0, tz: 0, heading: 0, moving: 0 };
   const homeZoom = () => (canvas.clientWidth < canvas.clientHeight ? 1.7 : 1.1);
-  let mode = 'explore', cameraMode = 'game', zoom = homeZoom(), panX = 0, panZ = 0;
+  let mode = 'explore', cameraMode = 'game', zoom = homeZoom(), panX = 0, panZ = 0, inputEnabled=true;
   const cameraTarget = new THREE.Vector3(0,64,50), cameraLook = new THREE.Vector3(0,2,0), nextLook = new THREE.Vector3();
   const joy = { on: false, sx: 0, sy: 0, dx: 0, dy: 0 };
   const keys = new Set();
@@ -317,6 +377,7 @@ export function createWorld(canvas, map) {
   canvas.addEventListener('wheel', (e) => { e.preventDefault(); zoom = clampZoom(zoom * (e.deltaY > 0 ? 1.1 : 0.9)); }, { passive: false });
   addEventListener('keydown', (e) => { if (!/INPUT|TEXTAREA/.test(e.target.tagName)) keys.add(e.key.toLowerCase()); });
   addEventListener('keyup', (e) => keys.delete(e.key.toLowerCase()));
+  addEventListener('blur',()=>keys.clear());
   const clampZoom = (z) => Math.max(0.45, Math.min(4.5, z));
 
   function resize() {
@@ -332,7 +393,7 @@ export function createWorld(canvas, map) {
   function frame(now) {
     const dt = Math.min(0.05, (now - last) / 1000); last = now; t += dt;
     let vx = 0, vz = 0;
-    if (mode === 'explore') {
+    if (mode === 'explore' && inputEnabled) {
       if (joy.on && Math.hypot(joy.dx, joy.dy) > 8) { const l = Math.hypot(joy.dx, joy.dy); vx = joy.dx / l; vz = joy.dy / l; }
       if (keys.has('arrowleft') || keys.has('a')) vx -= 1;
       if (keys.has('arrowright') || keys.has('d')) vx += 1;
@@ -340,21 +401,26 @@ export function createWorld(canvas, map) {
       if (keys.has('arrowdown') || keys.has('s')) vz += 1;
       const l = Math.hypot(vx, vz);
       if (l > 0) {
-        const sp = 13 * dt / l;
+        const sp = 8 * dt / l;
         let nx = P.x + vx * sp, nz = P.z + vz * sp;
         const nr = nearestRoad(nx, nz);
         if (nr) { const lim = nr.w / 2 + 1.2; if (nr.d > lim) { nx = nr.px + ((nx - nr.px) / nr.d) * lim; nz = nr.pz + ((nz - nr.pz) / nr.d) * lim; } }
         P.heading = Math.atan2(nx - P.x, nz - P.z); P.x = P.tx = nx; P.z = P.tz = nz;
       }
       P.moving = l > 0 ? 1 : 0;
-    } else { // GPS: 목표 지점으로 부드럽게
+    } else if(mode==='gps') { // GPS: 목표 지점으로 부드럽게
       const dx = P.tx - P.x, dz = P.tz - P.z, d = Math.hypot(dx, dz);
       if (d > 0.15) { const k = Math.min(1, dt * 2.5); P.x += dx * k; P.z += dz * k; P.heading = Math.atan2(dx, dz); P.moving = d > 0.8 ? 1 : 0; } else P.moving = 0;
     }
     player.position.set(P.x, 0, P.z);
+    const tx=P.x-Math.sin(P.heading)*2.8+Math.cos(P.heading)*1.2,tz=P.z-Math.cos(P.heading)*2.8-Math.sin(P.heading)*1.2;
+    const cd=Math.hypot(cat.position.x-tx,cat.position.z-tz);
+    if(cd>30)cat.position.set(tx,0,tz);else{if(cd>.15)cat.rotation.y=Math.atan2(tx-cat.position.x,tz-cat.position.z);cat.position.x+=(tx-cat.position.x)*Math.min(1,dt*5);cat.position.z+=(tz-cat.position.z)*Math.min(1,dt*5);}
+    cat.position.y=cd>.2?Math.abs(Math.sin(t*12))*.11:0;tail.rotation.x=Math.sin(t*3)*.25;
+    if(mode==='explore'&&inputEnabled)reveal(P.x,P.z,'virtual');
     let dh = P.heading - body.rotation.y; dh = Math.atan2(Math.sin(dh), Math.cos(dh)); body.rotation.y += dh * Math.min(1, dt * 10);
     body.position.y = P.moving ? Math.abs(Math.sin(t * 11)) * 0.5 : Math.sin(t * 2.2) * 0.08 + 0.08;
-    body.userData.feet.forEach((f, i) => (f.position.z = 0.05 + (P.moving ? Math.sin(t * 11 + i * Math.PI) * 0.4 : 0)));
+    body.userData.feet.forEach((f, i) => (f.position.z = 0.12 + (P.moving ? Math.sin(t * 11 + i * Math.PI) * 0.25 : 0)));
     player.userData.ring.material.opacity = 0.4 + Math.sin(t * 3) * 0.15;
 
     for (const { g, st } of shopObjs.values()) {
@@ -370,10 +436,11 @@ export function createWorld(canvas, map) {
 
     const cx = P.x + panX, cz = P.z + panZ;
     if(cameraMode === 'street'){
-      cameraTarget.set(cx, 8.5 * Math.sqrt(zoom), cz + 13 * Math.sqrt(zoom));
-      nextLook.set(cx, 2.0, cz - 8);
+      const a=body.rotation.y;
+      cameraTarget.set(cx-Math.sin(a)*11*Math.sqrt(zoom), 7.5*Math.sqrt(zoom), cz-Math.cos(a)*11*Math.sqrt(zoom));
+      nextLook.set(cx+Math.sin(a)*6, 2.0, cz+Math.cos(a)*6);
     } else {
-      cameraTarget.set(cx, 64 * zoom, cz + 50 * zoom);
+      cameraTarget.set(cx, 40 * zoom, cz + 34 * zoom);
       nextLook.set(cx, 2, cz);
     }
     const ease=1-Math.exp(-dt*7);
@@ -389,7 +456,11 @@ export function createWorld(canvas, map) {
   requestAnimationFrame(frame);
 
   return {
-    segs, nearestRoad, setShop,
+    segs, nearestRoad, setShop, reveal,
+    setInputEnabled(on){inputEnabled=on;keys.clear();joy.on=false;stick.style.display='none';P.moving=0;},
+    setRevealMode(m){revealMode=m==='gps'?'gps':'virtual';rebuildMask();},
+    setFog(on){fogSwitch.value=on?1:0;},
+    get exploredCount(){return cells[revealMode].size;},
     setCameraMode(m) { cameraMode = m === 'street' ? 'street' : 'game'; panX = panZ = 0; },
     get pos() { return { x: P.x, z: P.z }; },
     setMode(m) { mode = m; panX = panZ = 0; joy.on = false; stick.style.display = 'none'; },

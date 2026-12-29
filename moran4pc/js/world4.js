@@ -1,7 +1,7 @@
 // 3D 골목 월드 (three.js) — 아기자기한 로우폴리 디오라마
 import * as THREE from '../vendor/three.module.min.js';
-import { ROAD_W } from './geo3.js';
-import { rng } from './geo3.js';
+import { ROAD_W } from './geo4.js';
+import { rng } from './geo4.js';
 
 const SKY = 0xc9e6f4;
 const WALLS = [0xffd9d2, 0xffe8b8, 0xd8f0e0, 0xd9e6ff, 0xf3dcff, 0xfff3d6, 0xffd2b0, 0xcfeef2];
@@ -36,7 +36,7 @@ export function createWorld(canvas, map) {
   const maskCtx=maskCanvas.getContext('2d'), maskTexture=new THREE.CanvasTexture(maskCanvas);
   const extent=1800, cells={virtual:new Set(),gps:new Set()};
   let revealMode='virtual', fogEnabled=true, changed=false;
-  for(const k of ['virtual','gps']){try{cells[k]=new Set(JSON.parse(localStorage.getItem('moran3pc-explored-'+k)||'[]'));}catch{}}
+  for(const k of ['virtual','gps']){try{cells[k]=new Set(JSON.parse(localStorage.getItem('moran4pc-explored-'+k)||'[]'));}catch{}}
   function paint(x,z){
     const px=(x/extent+.5)*512,py=(z/extent+.5)*512,r=22/extent*512;
     const g=maskCtx.createRadialGradient(px,py,r*.65,px,py,r);
@@ -56,8 +56,8 @@ export function createWorld(canvas, map) {
     };return mat;
   }
   rebuildMask();
-  setInterval(()=>{if(changed){for(const k of ['virtual','gps'])try{localStorage.setItem('moran3pc-explored-'+k,JSON.stringify([...cells[k]]));}catch{}changed=false;}},1800);
-  addEventListener('pagehide',()=>{for(const k of ['virtual','gps'])try{localStorage.setItem('moran3pc-explored-'+k,JSON.stringify([...cells[k]]));}catch{}});
+  setInterval(()=>{if(changed){for(const k of ['virtual','gps'])try{localStorage.setItem('moran4pc-explored-'+k,JSON.stringify([...cells[k]]));}catch{}changed=false;}},1800);
+  addEventListener('pagehide',()=>{for(const k of ['virtual','gps'])try{localStorage.setItem('moran4pc-explored-'+k,JSON.stringify([...cells[k]]));}catch{}});
   const ground = new THREE.Mesh(new THREE.CircleGeometry(900, 48).rotateX(-Math.PI / 2), applyFog(new THREE.MeshStandardMaterial({ color: 0xd3edbd,roughness:1 })));
   ground.receiveShadow = true;
   scene.add(ground);
@@ -237,7 +237,7 @@ export function createWorld(canvas, map) {
     }
   }
 
-  // Original MORAN 3PC explorer, with clay-like smooth materials.
+  // Original MORAN 4PC temporary explorer, with clay-like smooth materials.
   const player=new THREE.Group(),body=new THREE.Group(),cat=new THREE.Group();
   const ball=(group,r,c,x,y,z,sx=1,sy=1,sz=1)=>{
     const m=new THREE.Mesh(new THREE.SphereGeometry(r,24,16),new THREE.MeshStandardMaterial({color:c,roughness:.83}));m.position.set(x,y,z);m.scale.set(sx,sy,sz);m.castShadow=true;group.add(m);return m;
@@ -283,56 +283,21 @@ export function createWorld(canvas, map) {
 
   // ---------- 가게 마커 ----------
   const shopObjs = new Map();
-  function setShop(shop, st) { // st: 'hidden' | 'hint' | 'found'
-    let o = shopObjs.get(shop.id);
-    if (o && o.st === st) return;
-    if (o) scene.remove(o.g);
-    const g = new THREE.Group();
-    g.position.set(shop.x, 0, shop.z);
-    if (st === 'hint') {
-      const box = new THREE.Mesh(new THREE.BoxGeometry(2.6, 2.6, 2.6), new THREE.MeshToonMaterial({ color: 0xffd66b }));
-      box.position.y = 2.6; box.castShadow = true;
-      const rib = new THREE.Mesh(new THREE.BoxGeometry(2.7, 2.7, 0.5), new THREE.MeshToonMaterial({ color: 0xff7fa8 }));
-      rib.position.y = 2.6;
-      const q = label('?', { bg: '#ff7fa8', fg: '#fff', border: '#fff', size: 1.3 }); q.position.y = 6.2;
-      g.add(box, rib, q); g.userData.bob = box; g.userData.rib = rib;
-    } else if (st === 'found') {
-      const c = new THREE.Color(shop.color);
-      const base = new THREE.Mesh(new THREE.CylinderGeometry(2.4, 2.4, 0.3, 24), new THREE.MeshToonMaterial({ color: c }));
-      base.position.y = 0.3;
-      const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.16, 9, 6), new THREE.MeshToonMaterial({ color: 0xffffff }));
-      pole.position.y = 4.5;
-      const hut = new THREE.Mesh(new THREE.ConeGeometry(1.7, 1.6, 4), new THREE.MeshToonMaterial({ color: c }));
-      hut.position.y = 2.6; hut.rotation.y = Math.PI / 4;
-      const hb = new THREE.Mesh(new THREE.BoxGeometry(2, 1.6, 2), new THREE.MeshToonMaterial({ color: 0xfff7ea }));
-      hb.position.y = 1.1; hb.castShadow = hut.castShadow = true;
-      const tag = label(`${shop.emoji} ${shop.name}`, { border: shop.color }); tag.position.y = 10.4;
-      // 실제 가게 좌표는 그대로: 작은 장식용 상점 디오라마
-      g.add(base);
-      const box = (w,h,d,c,x,y,z) => {
-        const mesh = new THREE.Mesh(new THREE.BoxGeometry(w,h,d), new THREE.MeshStandardMaterial({color:c, roughness:0.82}));
-        mesh.position.set(x,y,z); mesh.castShadow = true; mesh.receiveShadow = true; g.add(mesh); return mesh;
-      };
-      box(3.2,2.7,2.6,0xfff4de,0,1.65,0);
-      box(3.5,0.25,2.9,c,0,3.08,0);
-      box(0.8,1.55,0.10,0x785b4d,-0.75,1.10,1.34);
-      box(1.05,0.95,0.10,0x9ed6e9,0.65,1.52,1.35);
-      box(1.23,0.16,0.2,0xffffff,0.65,0.97,1.43);
-      box(0.08,0.95,0.14,0xffffff,0.65,1.52,1.44);
-      for(let i=0;i<7;i++){
-        const canopy=box(0.46,0.15,0.85,i%2?0xfff8ea:c,-1.38+i*0.46,2.52,1.65);
-        canopy.rotation.x=0.23;
-        const valance=new THREE.Mesh(new THREE.SphereGeometry(0.23,12,8),new THREE.MeshStandardMaterial({color:i%2?0xfff8ea:c,roughness:0.9}));
-        valance.scale.set(1,0.62,0.4);valance.position.set(-1.38+i*0.46,2.43,2.03);g.add(valance);
-      }
-      for(const x of [-1.3,1.3]){
-        const planter=new THREE.Mesh(new THREE.CylinderGeometry(0.24,0.19,0.35,12),new THREE.MeshStandardMaterial({color:0xe69f79}));planter.position.set(x,0.48,1.78);g.add(planter);
-        const leaf=new THREE.Mesh(new THREE.SphereGeometry(0.34,12,8),new THREE.MeshStandardMaterial({color:0x8ac79b}));leaf.scale.y=1.25;leaf.position.set(x,0.86,1.78);g.add(leaf);
-      }
-      tag.position.y=6.5; g.add(tag); g.userData.tag = tag;
-    }
-    if (st !== 'hidden') scene.add(g);
-    shopObjs.set(shop.id, { g, st });
+  function setShop(shop, st) {
+    let o=shopObjs.get(shop.id);const key=shop.name+'|'+shop.floor+'|'+shop.x+'|'+shop.z;
+    if(o?.key===key)return;
+    if(o){scene.remove(o.g);o.g.traverse(n=>{n.material?.map?.dispose();n.material?.dispose();n.geometry?.dispose();});}
+    const g=new THREE.Group();g.position.set(shop.x,0,shop.z);
+    const tag=label((shop.emoji||'📍')+' '+shop.name+' · '+(shop.floor<0?'B'+Math.abs(shop.floor):shop.floor)+'F',{border:shop.color||'#ed8eaa',size:.9});
+    tag.position.y=Math.max(3,shop.height||6)+2;g.add(tag);g.userData.tag=tag;
+    scene.add(g);shopObjs.set(shop.id,{g,st:'building',key});
+  }
+  const routeGroup=new THREE.Group();scene.add(routeGroup);
+  function setRoute(points){
+    for(const o of [...routeGroup.children]){routeGroup.remove(o);o.geometry.dispose();o.material.dispose();}
+    if(!points||points.length<2)return;const pos=[];
+    for(let i=1;i<points.length;i++){const [ax,az]=points[i-1],[bx,bz]=points[i],dx=bx-ax,dz=bz-az,l=Math.hypot(dx,dz);if(l<.01)continue;const nx=-dz/l*.65,nz=dx/l*.65;pos.push(ax+nx,.23,az+nz,ax-nx,.23,az-nz,bx+nx,.23,bz+nz,bx+nx,.23,bz+nz,ax-nx,.23,az-nz,bx-nx,.23,bz-nz);}
+    const geo=new THREE.BufferGeometry();geo.setAttribute('position',new THREE.Float32BufferAttribute(pos,3));routeGroup.add(new THREE.Mesh(geo,new THREE.MeshBasicMaterial({color:0xf5bb38,side:THREE.DoubleSide,depthWrite:false})));
   }
 
   // ---------- 입력 ----------
@@ -456,7 +421,7 @@ export function createWorld(canvas, map) {
   requestAnimationFrame(frame);
 
   return {
-    segs, nearestRoad, setShop, reveal,
+    segs, nearestRoad, setShop, setRoute, reveal,
     setInputEnabled(on){inputEnabled=on;keys.clear();joy.on=false;stick.style.display='none';P.moving=0;},
     setRevealMode(m){revealMode=m==='gps'?'gps':'virtual';rebuildMask();},
     setFog(on){fogSwitch.value=on?1:0;},
